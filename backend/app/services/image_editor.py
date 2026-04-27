@@ -145,20 +145,46 @@ class ImageEditorService:
         mask_path: Optional[str],
         **kwargs
     ) -> Dict[str, Any]:
-        if image_path and mask_path and self._inpaint_pipeline:
-            try:
-                return await self._diffusion_inpaint(operation, image_path, mask_path, **kwargs)
-            except Exception as e:
-                logger.warning(f"Diffusion inpaint failed: {e}, falling back")
+        logger.info(f"Executing local edit: image_path={image_path}, mask_path={mask_path}")
+        logger.info(f"Operation parameters: {operation.parameters}")
+        logger.info(f"Additional kwargs passed: {list(kwargs.keys())}")
         
-        if image_path:
-            logger.warning("Using fallback for local edit - returning original image")
+        if not image_path:
+            logger.error("No image path provided for local edit")
+            return {"output_path": None, "error": "No image provided"}
+        
+        if not mask_path:
+            logger.warning("No mask path provided for local edit - this is required for inpainting")
+            logger.warning("Please ensure mask is drawn/uploaded before submitting local edit tasks")
             return {
                 "output_path": image_path,
-                "warning": "Local edit requires mask and inpaint model, returning original image"
+                "warning": "Local edit requires mask image. Please draw or upload a mask first.",
+                "needs_mask": True
             }
         
-        return {"output_path": None, "error": "No image provided"}
+        logger.info(f"Mask image found at: {mask_path}")
+        
+        if not self._inpaint_pipeline:
+            logger.warning("Inpaint pipeline not loaded. Please ensure diffusion model is properly initialized.")
+            return {
+                "output_path": image_path,
+                "warning": "Inpaint model not loaded. Using original image.",
+                "model_not_loaded": True
+            }
+        
+        try:
+            result = await self._diffusion_inpaint(operation, image_path, mask_path, **kwargs)
+            logger.info(f"Local edit completed successfully: {result.get('output_path')}")
+            return result
+        except Exception as e:
+            logger.error(f"Diffusion inpaint failed: {str(e)}")
+            import traceback
+            logger.error(f"Stack trace:\n{traceback.format_exc()}")
+            return {
+                "output_path": image_path,
+                "warning": f"Inpainting failed: {str(e)}. Using original image.",
+                "error_detail": str(e)
+            }
     
     async def _execute_outpainting(
         self,

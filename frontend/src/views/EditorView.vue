@@ -99,7 +99,7 @@
           <template #header>
             <div class="card-header">
               <span class="card-title">遮罩选择</span>
-              <span class="hint-text">请选择需要编辑的区域</span>
+              <span class="hint-text">{{ targetRegionHint }}</span>
             </div>
           </template>
 
@@ -108,20 +108,35 @@
               <div class="image-container">
                 <img :src="maskImage.url" alt="Mask" />
               </div>
-              <el-button type="danger" size="small" @click="clearMask" style="margin-top: 12px">
-                清除遮罩
-              </el-button>
+              <div class="mask-actions" style="margin-top: 12px; display: flex; gap: 8px; justify-content: center;">
+                <el-button type="primary" size="small" @click="openMaskDrawer">
+                  <el-icon><Edit /></el-icon>
+                  重绘遮罩
+                </el-button>
+                <el-button type="danger" size="small" @click="clearMask">
+                  <el-icon><Delete /></el-icon>
+                  清除遮罩
+                </el-button>
+              </div>
             </div>
-            <el-empty v-else description="请上传遮罩图片或在下方选择区域">
-              <el-upload
-                :auto-upload="false"
-                :show-file-list="false"
-                :on-change="handleMaskUpload"
-                accept="image/*"
-              >
-                <el-button :icon="Upload">上传遮罩</el-button>
-              </el-upload>
-            </el-empty>
+            <div v-else class="mask-empty">
+              <el-empty description="请绘制或上传遮罩图片" :image-size="60">
+                <div class="mask-empty-actions" style="display: flex; gap: 12px; justify-content: center;">
+                  <el-button type="primary" @click="openMaskDrawer">
+                    <el-icon><EditPen /></el-icon>
+                    绘制遮罩
+                  </el-button>
+                  <el-upload
+                    :auto-upload="false"
+                    :show-file-list="false"
+                    :on-change="handleMaskUpload"
+                    accept="image/*"
+                  >
+                    <el-button :icon="Upload">上传遮罩</el-button>
+                  </el-upload>
+                </div>
+              </el-empty>
+            </div>
           </div>
         </el-card>
       </el-col>
@@ -135,16 +150,20 @@
             </div>
           </template>
 
-          <el-form label-position="top">
-            <el-form-item label="描述你想要的修改">
+          <el-form label-position="top" :model="formModel" :rules="formRules" ref="formRef">
+            <el-form-item label="描述你想要的修改" prop="instruction">
               <el-input
-                v-model="instruction"
+                v-model="formModel.instruction"
                 type="textarea"
                 :rows="4"
                 placeholder="例如：把背景换成海边，让天空更蓝一些，整体风格改成油画风..."
                 class="instruction-input"
                 :disabled="isProcessing"
               />
+              <div class="input-hint" v-if="formErrors.instruction">
+                <el-icon><Warning /></el-icon>
+                <span>{{ formErrors.instruction }}</span>
+              </div>
             </el-form-item>
 
             <el-form-item label="快速模板">
@@ -154,6 +173,7 @@
                   :key="template.id"
                   class="template-tag"
                   @click="applyTemplate(template.value)"
+                  effect="light"
                 >
                   {{ template.label }}
                 </el-tag>
@@ -174,6 +194,7 @@
                       placeholder="-1 表示随机"
                       style="width: 100%"
                     />
+                    <div class="field-hint">固定种子可获得可复现的编辑结果</div>
                   </el-form-item>
 
                   <el-form-item label="编辑强度">
@@ -183,10 +204,12 @@
                       :max="1"
                       :step="0.05"
                       show-input
+                      :show-tooltip="true"
+                      :format-tooltip="val => `${(val * 100).toFixed(0)}%`"
                     />
                     <div class="slider-hint">
-                      <span>弱</span>
-                      <span>强</span>
+                      <span>弱 (0%)</span>
+                      <span>强 (100%)</span>
                     </div>
                   </el-form-item>
 
@@ -198,6 +221,7 @@
                       :step="0.5"
                       show-input
                     />
+                    <div class="field-hint">值越高，生成结果越贴近提示词描述</div>
                   </el-form-item>
                 </el-collapse-item>
               </el-collapse>
@@ -209,12 +233,12 @@
               type="primary"
               size="large"
               :icon="MagicStick"
-              :disabled="!instruction || isProcessing || !hasImage"
+              :disabled="!formModel.instruction || isProcessing || !hasImage"
               :loading="isProcessing"
               @click="handleSubmit"
               style="width: 100%"
             >
-              {{ isProcessing ? '正在处理...' : '开始编辑' }}
+              {{ isProcessing ? '正在处理中...' : '开始编辑' }}
             </el-button>
           </div>
         </el-card>
@@ -242,13 +266,13 @@
                   class="operation-item"
                 >
                   <div class="operation-header">
-                    <el-tag size="small">{{ op.type }}</el-tag>
+                    <el-tag size="small" type="primary">{{ op.type }}</el-tag>
                     <span class="priority-badge">优先级: {{ op.priority }}</span>
                   </div>
                   <p class="operation-desc">{{ op.description }}</p>
                   <div class="operation-params" v-if="op.parameters && Object.keys(op.parameters).length">
                     <span class="param-label">参数:</span>
-                    <code>{{ JSON.stringify(op.parameters) }}</code>
+                    <code>{{ formatParams(op.parameters) }}</code>
                   </div>
                 </div>
               </div>
@@ -263,7 +287,7 @@
                 <div
                   v-for="(op, index) in parsedInstruction.local_operations"
                   :key="`l-${index}`"
-                  class="operation-item"
+                  class="operation-item operation-item-warning"
                 >
                   <div class="operation-header">
                     <el-tag size="small" type="warning">{{ op.type }}</el-tag>
@@ -272,11 +296,20 @@
                   <p class="operation-desc">{{ op.description }}</p>
                   <div class="operation-params" v-if="op.parameters && Object.keys(op.parameters).length">
                     <span class="param-label">参数:</span>
-                    <code>{{ JSON.stringify(op.parameters) }}</code>
+                    <code>{{ formatParams(op.parameters) }}</code>
                   </div>
                   <div class="region-hint" v-if="op.region">
                     <el-icon><InfoFilled /></el-icon>
                     <span>{{ op.region.description }}</span>
+                    <el-button 
+                      type="primary" 
+                      link 
+                      size="small"
+                      @click="openMaskDrawer"
+                      style="margin-left: auto;"
+                    >
+                      点击绘制遮罩
+                    </el-button>
                   </div>
                 </div>
               </div>
@@ -289,11 +322,11 @@
           </div>
         </el-card>
 
-        <el-card class="progress-panel" v-if="isProcessing && taskStatus">
+        <el-card class="progress-panel" v-if="isProcessing">
           <template #header>
             <div class="card-header">
               <span class="card-title">处理进度</span>
-              <el-tag :type="statusTagType">{{ taskStatus }}</el-tag>
+              <el-tag :type="statusTagType">{{ taskStatusLabel }}</el-tag>
             </div>
           </template>
 
@@ -302,17 +335,45 @@
               :percentage="Math.round(taskProgress * 100)"
               :status="progressStatus"
               :stroke-width="10"
+              :text-inside="true"
             />
             <p class="progress-text">{{ progressMessage }}</p>
+            
+            <div class="progress-steps" v-if="totalSteps > 0">
+              <div
+                v-for="i in totalSteps"
+                :key="i"
+                class="progress-step"
+                :class="{
+                  'step-completed': i <= currentStep + 1,
+                  'step-active': i === currentStep + 1,
+                  'step-pending': i > currentStep + 1
+                }"
+              >
+                <div class="step-circle">
+                  <el-icon v-if="i <= currentStep"><Check /></el-icon>
+                  <span v-else>{{ i }}</span>
+                </div>
+                <div class="step-line" v-if="i < totalSteps"></div>
+              </div>
+            </div>
           </div>
         </el-card>
       </el-col>
     </el-row>
+
+    <MaskDrawingModal
+      v-model="showMaskModal"
+      :image-url="currentImage?.url || originalImage?.url"
+      :target-region="targetRegionForMask"
+      @confirm="onMaskConfirm"
+      @cancel="onMaskCancel"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -325,16 +386,38 @@ import {
   TrendCharts,
   Pointer,
   InfoFilled,
-  Timer
+  Timer,
+  Warning,
+  Edit,
+  Delete,
+  EditPen,
+  Check
 } from '@element-plus/icons-vue'
 import { useEditorStore } from '@/stores/editor'
+import MaskDrawingModal from '@/components/MaskDrawingModal.vue'
 
 const router = useRouter()
 const editor = useEditorStore()
 
-const instruction = ref('')
+const formRef = ref(null)
+const formModel = reactive({
+  instruction: ''
+})
+
+const formErrors = reactive({
+  instruction: ''
+})
+
+const formRules = {
+  instruction: [
+    { required: true, message: '请输入编辑指令', trigger: 'blur' },
+    { min: 2, message: '指令至少需要2个字符', trigger: 'blur' }
+  ]
+}
+
 const viewMode = ref('current')
 const advancedParamsExpanded = ref(['advanced'])
+const showMaskModal = ref(false)
 
 const hasImage = computed(() => editor.hasImage)
 const hasMask = computed(() => editor.hasMask)
@@ -347,9 +430,45 @@ const parsedInstruction = computed(() => editor.parsedInstruction)
 const isProcessing = computed(() => editor.isProcessing)
 const taskStatus = computed(() => editor.taskStatus)
 const taskProgress = computed(() => editor.taskProgress)
+const totalSteps = computed(() => {
+  const parsed = editor.parsedInstruction
+  if (!parsed) return 0
+  return (parsed.global_operations?.length || 0) + (parsed.local_operations?.length || 0)
+})
+const currentStep = computed(() => {
+  if (taskStatus.value === 'pending') return 0
+  if (taskStatus.value === 'completed') return totalSteps.value
+  return Math.floor(taskProgress.value * totalSteps.value)
+})
+
 const settings = computed({
   get: () => editor.settings,
   set: (val) => { editor.settings = val }
+})
+
+const targetRegionHint = computed(() => {
+  if (!parsedInstruction.value) return '请选择需要编辑的区域'
+  if (!parsedInstruction.value.local_operations || parsedInstruction.value.local_operations.length === 0) {
+    return '请选择需要编辑的区域'
+  }
+  const regions = parsedInstruction.value.local_operations
+    .filter(op => op.region?.description)
+    .map(op => op.region.description)
+  if (regions.length > 0) {
+    return regions.join('; ')
+  }
+  return '请选择需要编辑的区域'
+})
+
+const targetRegionForMask = computed(() => {
+  if (!parsedInstruction.value) return ''
+  if (!parsedInstruction.value.local_operations || parsedInstruction.value.local_operations.length === 0) {
+    return ''
+  }
+  const regions = parsedInstruction.value.local_operations
+    .filter(op => op.region?.description)
+    .map(op => op.region.description)
+  return regions.join('; ')
 })
 
 const confidenceTagType = computed(() => {
@@ -358,6 +477,17 @@ const confidenceTagType = computed(() => {
   if (confidence >= 0.8) return 'success'
   if (confidence >= 0.5) return 'warning'
   return 'danger'
+})
+
+const taskStatusLabel = computed(() => {
+  const statusMap = {
+    pending: '等待处理',
+    processing: '处理中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消'
+  }
+  return statusMap[taskStatus.value] || '未知'
 })
 
 const statusTagType = computed(() => {
@@ -380,11 +510,13 @@ const progressStatus = computed(() => {
 })
 
 const progressMessage = computed(() => {
-  if (taskStatus.value === 'pending') return '等待处理...'
-  if (taskStatus.value === 'processing') return `正在处理中... (${Math.round(taskProgress.value * 100)}%)`
-  if (taskStatus.value === 'completed') return '处理完成！'
-  if (taskStatus.value === 'failed') return '处理失败'
-  if (taskStatus.value === 'cancelled') return '已取消'
+  if (taskStatus.value === 'pending') return '任务正在排队等待处理...'
+  if (taskStatus.value === 'processing') {
+    return `正在执行第 ${currentStep.value + 1}/${totalSteps.value} 步操作 (${Math.round(taskProgress.value * 100)}%)`
+  }
+  if (taskStatus.value === 'completed') return '所有操作已完成！'
+  if (taskStatus.value === 'failed') return '处理失败，请查看日志获取详细信息'
+  if (taskStatus.value === 'cancelled') return '任务已被取消'
   return ''
 })
 
@@ -397,26 +529,60 @@ const quickTemplates = [
   { id: 6, label: '赛博朋克', value: '给图片添加赛博朋克风格，霓虹灯光，未来感' },
 ]
 
-watch(instruction, async (newVal) => {
-  if (newVal && newVal.length > 5 && hasImage.value) {
+watch(() => formModel.instruction, async (newVal, oldVal) => {
+  if (newVal && newVal.length > 3 && hasImage.value && newVal !== oldVal) {
+    await validateForm()
+    if (formErrors.instruction) return
+    
     try {
       await editor.parseInstruction(newVal)
     } catch (e) {
       console.error('Failed to parse instruction:', e)
+      ElMessage.error('指令解析失败: ' + (e.message || '未知错误'))
     }
   }
 })
 
+watch(parsedInstruction, (newVal) => {
+  if (newVal && newVal.requires_mask && !hasMask.value && !showMaskModal.value) {
+    setTimeout(() => {
+      ElMessage.warning('此操作需要选择编辑区域，请绘制遮罩')
+      if (hasImage.value) {
+        showMaskModal.value = true
+      }
+    }, 300)
+  }
+}, { deep: false })
+
+async function validateForm() {
+  formErrors.instruction = ''
+  
+  if (!formModel.instruction || formModel.instruction.trim() === '') {
+    formErrors.instruction = '请输入编辑指令'
+    return false
+  }
+  
+  if (formModel.instruction.trim().length < 2) {
+    formErrors.instruction = '指令至少需要2个字符'
+    return false
+  }
+  
+  return true
+}
+
 function applyTemplate(template) {
-  instruction.value = template
+  formModel.instruction = template
 }
 
 async function handleFileSelect(file) {
   try {
     await editor.uploadImage(file.raw)
     ElMessage.success('图片上传成功')
+    formErrors.instruction = ''
   } catch (error) {
-    ElMessage.error('图片上传失败: ' + (error.message || '未知错误'))
+    const errorMsg = error.response?.data?.error?.message || error.message || '未知错误'
+    const suggestion = error.response?.data?.error?.suggestion || ''
+    ElMessage.error(`图片上传失败: ${errorMsg}${suggestion ? ` - ${suggestion}` : ''}`)
   }
 }
 
@@ -425,17 +591,35 @@ async function handleMaskUpload(file) {
     await editor.uploadMask(file.raw)
     ElMessage.success('遮罩上传成功')
   } catch (error) {
-    ElMessage.error('遮罩上传失败')
+    ElMessage.error('遮罩上传失败: ' + (error.message || '未知错误'))
   }
 }
 
 function clearMask() {
   editor.clearMask()
+  ElMessage.info('遮罩已清除')
+}
+
+function openMaskDrawer() {
+  if (!hasImage.value) {
+    ElMessage.warning('请先上传图片')
+    return
+  }
+  showMaskModal.value = true
+}
+
+function onMaskConfirm(maskData) {
+  showMaskModal.value = false
+  ElMessage.success('遮罩已保存')
+}
+
+function onMaskCancel() {
+  showMaskModal.value = false
 }
 
 async function handleSubmit() {
-  if (!instruction.value) {
-    ElMessage.warning('请输入编辑指令')
+  if (!(await validateForm())) {
+    ElMessage.warning(formErrors.instruction)
     return
   }
 
@@ -445,18 +629,30 @@ async function handleSubmit() {
   }
 
   if (parsedInstruction.value && parsedInstruction.value.requires_mask && !hasMask.value) {
-    ElMessage.warning('此操作需要选择编辑区域，请上传遮罩图片')
+    ElMessage.warning('此操作需要选择编辑区域，请先绘制遮罩')
+    showMaskModal.value = true
     return
   }
 
   try {
     await editor.submitEdit(
-      instruction.value,
+      formModel.instruction,
       parsedInstruction.value?.requires_mask
     )
     ElMessage.success('编辑完成！')
   } catch (error) {
-    ElMessage.error('编辑失败: ' + (error.message || '未知错误'))
+    const errorMsg = error.response?.data?.error?.message || error.message || '未知错误'
+    const suggestion = error.response?.data?.error?.suggestion || ''
+    ElMessage.error(`编辑失败: ${errorMsg}${suggestion ? `\n建议: ${suggestion}` : ''}`)
+  }
+}
+
+function formatParams(params) {
+  if (!params) return '{}'
+  try {
+    return JSON.stringify(params)
+  } catch {
+    return '{}'
   }
 }
 
@@ -509,7 +705,10 @@ function handleDownload() {
 
 .hint-text {
   font-size: 12px;
-  color: #909399;
+  color: #e6a23c;
+  padding: 4px 8px;
+  background: #fdf6ec;
+  border-radius: 4px;
 }
 
 .image-panel,
@@ -564,9 +763,16 @@ function handleDownload() {
 
 .mask-display {
   min-height: 150px;
+}
+
+.mask-empty {
+  text-align: center;
+  padding: 20px 0;
+}
+
+.mask-empty-actions {
   display: flex;
-  flex-direction: column;
-  align-items: center;
+  gap: 12px;
   justify-content: center;
 }
 
@@ -580,12 +786,36 @@ function handleDownload() {
   }
 }
 
+.mask-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
 .instruction-input {
   :deep(.el-textarea__inner) {
     min-height: 100px;
     resize: vertical;
     font-size: 14px;
   }
+}
+
+.input-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: #fef0f0;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #f56c6c;
+}
+
+.field-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 4px;
 }
 
 .template-buttons {
@@ -634,6 +864,10 @@ function handleDownload() {
     border-left: 3px solid #409eff;
   }
 
+  .operation-item-warning {
+    border-left: 3px solid #e6a23c;
+  }
+
   .operation-header {
     display: flex;
     justify-content: space-between;
@@ -671,15 +905,16 @@ function handleDownload() {
   }
 
   .region-hint {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
     margin-top: 8px;
     padding: 8px;
     background: #fdf6ec;
     border-radius: 4px;
     font-size: 12px;
     color: #e6a23c;
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
 }
 
@@ -703,6 +938,80 @@ function handleDownload() {
     margin-top: 12px;
     font-size: 14px;
     color: #606266;
+  }
+
+  .progress-steps {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 20px;
+
+    .progress-step {
+      display: flex;
+      align-items: center;
+
+      .step-circle {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 500;
+        transition: all 0.3s;
+      }
+
+      .step-line {
+        width: 40px;
+        height: 2px;
+        margin: 0 8px;
+        transition: all 0.3s;
+      }
+
+      &.step-pending {
+        .step-circle {
+          background: #f5f7fa;
+          color: #909399;
+          border: 2px solid #e4e7ed;
+        }
+        .step-line {
+          background: #e4e7ed;
+        }
+      }
+
+      &.step-active {
+        .step-circle {
+          background: #409eff;
+          color: #fff;
+          animation: pulse 1.5s ease-in-out infinite;
+        }
+        .step-line {
+          background: linear-gradient(90deg, #409eff, #e4e7ed);
+        }
+      }
+
+      &.step-completed {
+        .step-circle {
+          background: #67c23a;
+          color: #fff;
+        }
+        .step-line {
+          background: #67c23a;
+        }
+      }
+    }
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(64, 158, 255, 0.4);
+  }
+  50% {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 10px rgba(64, 158, 255, 0);
   }
 }
 
